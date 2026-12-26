@@ -1,3 +1,4 @@
+import type { DragEvent } from "react";
 import {
   useCallback,
   useEffect,
@@ -323,25 +324,22 @@ export function applySelectionToOrderedChatIds(
   return nextIds;
 }
 
-export function reorderVisibleChatIds(
+export function reorderChatIds(
   orderedChatIds: number[],
-  visibleTabCount: number,
   sourceChatId: number,
   targetChatId: number,
 ): number[] {
-  const visibleIds = orderedChatIds.slice(0, visibleTabCount);
-  const sourceIndex = visibleIds.indexOf(sourceChatId);
-  const targetIndex = visibleIds.indexOf(targetChatId);
+  const sourceIndex = orderedChatIds.indexOf(sourceChatId);
+  const targetIndex = orderedChatIds.indexOf(targetChatId);
 
   if (sourceIndex === -1 || targetIndex === -1 || sourceIndex === targetIndex) {
     return orderedChatIds;
   }
 
-  const nextVisible = [...visibleIds];
-  const [movedId] = nextVisible.splice(sourceIndex, 1);
-  nextVisible.splice(targetIndex, 0, movedId);
-
-  return [...nextVisible, ...orderedChatIds.slice(visibleTabCount)];
+  const nextIds = [...orderedChatIds];
+  const [movedId] = nextIds.splice(sourceIndex, 1);
+  nextIds.splice(targetIndex, 0, movedId);
+  return nextIds;
 }
 
 export function shouldPrepareCrossWindowTransfer(
@@ -536,6 +534,7 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
   const isMac = useIsMac();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const [draggingChatId, setDraggingChatId] = useState<number | null>(null);
   const [notifiedChatIds, setNotifiedChatIds] = useState<Set<number>>(
     new Set(),
@@ -1391,6 +1390,34 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
     ],
   );
 
+  const startTabDrag = (event: DragEvent, chatId: number) => {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(chatId));
+    setDraggingChatId(chatId);
+  };
+
+  const tabDropProps = (targetChatId: number) => {
+    if (draggingChatId === null || draggingChatId === targetChatId) return {};
+    return {
+      onDragOver: (event: DragEvent) => event.preventDefault(),
+      onDrop: (event: DragEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const nextIds = reorderChatIds(
+          orderedChatIds,
+          draggingChatId,
+          targetChatId,
+        );
+        if (nextIds !== orderedChatIds) {
+          setRecentViewedChatIds(nextIds);
+          setGroupTabsByApp(false);
+        }
+        setDraggingChatId(null);
+        setOverflowOpen(false);
+      },
+    };
+  };
+
   const handleTabClick = (chat: ChatSummary, fromOverflow = false) => {
     if (fromOverflow) {
       const nextIds = applySelectionToOrderedChatIds(
@@ -1580,12 +1607,7 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
                             }
                           }}
                           onDragStart={(event) => {
-                            event.dataTransfer.effectAllowed = "move";
-                            event.dataTransfer.setData(
-                              "text/plain",
-                              String(chat.id),
-                            );
-                            setDraggingChatId(chat.id);
+                            startTabDrag(event, chat.id);
                             const hasAttachments =
                               (store.get(chatAttachmentsByIdAtom).get(chat.id)
                                 ?.length ?? 0) > 0;
@@ -1649,38 +1671,7 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
                               .catch(showError);
                           }}
                           onDragEnd={() => setDraggingChatId(null)}
-                          onDragOver={(event) => {
-                            if (
-                              draggingChatId === null ||
-                              draggingChatId === chat.id
-                            ) {
-                              return;
-                            }
-                            event.preventDefault();
-                          }}
-                          onDrop={(event) => {
-                            event.preventDefault();
-                            if (
-                              draggingChatId === null ||
-                              draggingChatId === chat.id
-                            ) {
-                              return;
-                            }
-
-                            const nextIds = reorderVisibleChatIds(
-                              orderedChatIds,
-                              visibleTabs.length,
-                              draggingChatId,
-                              chat.id,
-                            );
-                            if (!isSameIdOrder(orderedChatIds, nextIds)) {
-                              // Persist the manual order and drop out of grouped
-                              // mode — a hand-arranged order wins over auto-grouping.
-                              setRecentViewedChatIds(nextIds);
-                              setGroupTabsByApp(false);
-                            }
-                            setDraggingChatId(null);
-                          }}
+                          {...tabDropProps(chat.id)}
                           className={cn(
                             "no-app-region-drag group relative flex h-8 min-w-[160px] max-w-52 items-center gap-1 px-2 py-0.5",
                             isActive
@@ -1834,8 +1825,13 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
         </div>
 
         {overflowTabs.length > 0 && (
-          <DropdownMenu>
+          <DropdownMenu
+            modal={false}
+            open={overflowOpen}
+            onOpenChange={setOverflowOpen}
+          >
             <DropdownMenuTrigger
+              {...tabDropProps(overflowTabs[0].id)}
               className="no-app-region-drag flex h-7 w-8 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground hover:bg-muted"
               aria-label={t("openOverflowTabs", {
                 count: overflowTabs.length,
@@ -1851,6 +1847,9 @@ export function ChatTabs({ selectedChatId }: ChatTabsProps) {
                 return (
                   <DropdownMenuItem
                     key={chat.id}
+                    draggable
+                    onDragStart={(event) => startTabDrag(event, chat.id)}
+                    onDragEnd={() => setDraggingChatId(null)}
                     onClick={() => handleTabClick(chat, true)}
                     onAuxClick={(event) => {
                       if (event.button === 1) {

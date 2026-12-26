@@ -26,7 +26,7 @@ import {
   getFallbackChatIdAfterClose,
   groupChatIdsByApp,
   partitionChatsByVisibleCount,
-  reorderVisibleChatIds,
+  reorderChatIds,
   restoreLocalStorageSnapshot,
   restoreMessagesScrollTop,
   restoreOrderedIdAfterRollback,
@@ -341,10 +341,20 @@ describe("ChatTabs helpers", () => {
     expect(nextIds).toEqual([1, 4, 2, 3]);
   });
 
-  it("reorders only visible tabs during drag", () => {
+  it("reorders visible tabs without changing the overflow order", () => {
     const orderedIds = [10, 11, 12, 13, 14];
-    const nextIds = reorderVisibleChatIds(orderedIds, 3, 12, 10);
+    const nextIds = reorderChatIds(orderedIds, 12, 10);
     expect(nextIds).toEqual([12, 10, 11, 13, 14]);
+  });
+
+  it("moves an overflow tab into the visible row at the drop target", () => {
+    const ids = [10, 11, 12, 13, 14];
+    expect(reorderChatIds(ids, 14, 11)).toEqual([10, 14, 11, 12, 13]);
+  });
+
+  it("moves a visible tab to the start of overflow", () => {
+    const ids = [10, 11, 12, 13, 14];
+    expect(reorderChatIds(ids, 11, 13)).toEqual([10, 12, 13, 11, 14]);
   });
 
   it("partitions chats into visible and overflow sets", () => {
